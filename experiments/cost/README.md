@@ -121,7 +121,17 @@ Pilot 可以 greedy；正式评估建议采样种子 42/43/44，num_rollouts=1�
 
 ### 服务器命令（仓库根目录）
 
-先执行单卡 canary；模型路径可用重复的 `--ckpt_override role=PATH` 覆盖：
+先一次性准备默认的 Sequential-Light 模型、适配器和 MATH500/MedQA 数据：
+
+```bash
+python scripts/download_assets.py
+# 如果服务器本机使用 7890 HTTP 代理：
+python scripts/download_assets.py --proxy http://127.0.0.1:7890
+```
+
+二选一执行即可。资源保存在 `local_assets/`，后续单卡与四卡命令自动离线读取，不需要填写四个 `--ckpt_override`。重复执行下载脚本会跳过已完成资源；缺失资源会报错提示补下。其他数据集可用 `--datasets` 指定，细节见 `inference/README.md`。latent 的 `use_cache=False` 保持不变。
+
+然后执行单卡 canary；只有要替换为自己训练的 checkpoint 时才需要 `--ckpt_override role=PATH`：
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 python inference/run.py \

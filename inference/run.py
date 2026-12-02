@@ -15,6 +15,10 @@ PARENT_DIR = THIS_DIR.parent
 if str(PARENT_DIR) not in sys.path:
     sys.path.insert(0, str(PARENT_DIR))
 
+from local_assets import configure_runtime
+
+configure_runtime()
+
 from hf_resolver import (
     resolve_inner_adapter,
     resolve_medqa_dataset_arg,

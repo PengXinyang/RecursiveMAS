@@ -13,6 +13,7 @@ keys.txt
 
 # Hugging Face / training caches
 .cache/
+local_assets/
 wandb/
 runs/
 outputs/

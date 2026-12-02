@@ -111,6 +111,16 @@ Install the required packages:
 pip install -r requirements.txt
 ```
 
+Prepare the Sequential-Light models/adapters and MATH500/MedQA assets once:
+
+```bash
+python scripts/download_assets.py
+```
+
+Subsequent inference and cost experiments automatically read `local_assets/`
+offline, without checkpoint-path arguments. See [local asset preparation](inference/README.md#prepare-local-assets-once)
+for proxy settings, other datasets/styles, and custom storage locations.
+
 For Deliberation-style runs on the search datasets (`bamboogle`, `hotpotqa`), the Tool-Caller agent queries a real web-search API (e.g., Tavily). Please put your Search API key in a plain-text file and pass it with `--tavily_keys_file`:
 
 ```bash

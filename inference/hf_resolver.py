@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Dict, Optional
 
-from huggingface_hub import snapshot_download
+from local_assets import prepared_medqa, prepared_model
 
 
 
@@ -14,6 +14,10 @@ def snapshot_repo(repo_id: str) -> Path:
     local = Path(repo_id).expanduser()
     if local.is_dir():
         return local.resolve()
+    prepared = prepared_model(repo_id)
+    if prepared is not None:
+        return prepared
+    from huggingface_hub import snapshot_download
     resolved = snapshot_download(
         repo_id=repo_id,
         repo_type="model",
@@ -75,6 +79,9 @@ def resolve_medqa_dataset_arg(dataset: str, release_code_root: Path) -> str:
     key = str(dataset or "").strip().lower()
     if key not in {"medqa", "local/medqa"}:
         return dataset
+    prepared = prepared_medqa()
+    if prepared is not None:
+        return str(prepared)
     default_path = (release_code_root / "dataset" / "medqa.json").resolve()
     if default_path.is_file():
         return str(default_path)

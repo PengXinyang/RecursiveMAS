@@ -4,7 +4,7 @@ import random
 from collections.abc import Mapping
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from datasets import load_dataset
+from local_assets import load_dataset
 
 
 def _sample_first_nonempty_text(sample: Mapping, keys: Sequence[str]) -> str:

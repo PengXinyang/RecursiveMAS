@@ -40,9 +40,82 @@ You can also add your own offline evaluation tasks under `./inference/dataset`, 
 
 ## 🚀 Plug-and-Play
 
-Download our reference checkpoints under the [RecursiveMAS Hugging Face organization](https://huggingface.co/RecursiveMAS/models).
+### Prepare local assets once
 
-Then run the commands below:
+From the repository root, run:
+
+```bash
+python scripts/download_assets.py
+```
+
+By default this prepares all four Sequential-Light checkpoint repositories
+(Planner, Critic, Solver and outer links), MATH500's complete test split, and a
+copy of the bundled MedQA JSON. It requires `huggingface-hub` and `datasets`, but
+does not load models or require a GPU. If the server has a local HTTP proxy:
+
+```bash
+python scripts/download_assets.py --proxy http://127.0.0.1:7890
+```
+
+The resulting layout is:
+
+```text
+local_assets/                    # ignored by Git
+├── manifest.json
+├── models/RecursiveMAS/<checkpoint-repository>/
+└── datasets/
+    ├── math500/test/             # datasets.save_to_disk output
+    └── medqa/medqa.json
+```
+
+After preparation, the usual inference and four-GPU experiment commands find
+these paths automatically. No `--ckpt_override` arguments or extra offline flags
+are needed for the prepared reference systems. The runner enables Hugging Face
+offline mode before importing its libraries; models use local paths and datasets
+use `load_from_disk`. Missing or incomplete prepared assets raise an error rather
+than triggering a download during an experiment. Search APIs and LLM judges used
+by search-QA tasks remain separate external services.
+
+Run the same preparation command again to resume after an interruption. Completed
+assets are skipped after checking recorded file presence and sizes. To prepare
+other styles or datasets, explicitly select them:
+
+```bash
+python scripts/download_assets.py --styles sequential_light --datasets math500 medqa gpqa
+python scripts/download_assets.py --styles mixture --datasets mbppplus aime26
+python scripts/download_assets.py --datasets_only --datasets livecodebench
+python scripts/download_assets.py --dry_run
+```
+
+The supported datasets match the inference runner: MATH500, MedQA, GPQA,
+MBPP+, AIME25/26, LiveCodeBench, Bamboogle and HotpotQA. Gated repositories still
+require the user's existing Hugging Face access, for example via `hf auth login`.
+`--datasets_only` prepares no checkpoint repositories; prepare the intended style
+before evaluating it. Existing explicit checkpoint overrides retain priority for
+locally trained models.
+
+The default location is based on the repository path, not the current working
+directory. To place assets on another disk, set one environment variable for both
+preparation and inference:
+
+```bash
+export RECURSIVEMAS_ASSETS_DIR=/data/recursivemas_assets
+python scripts/download_assets.py
+```
+
+Alternatively `--assets_dir /data/recursivemas_assets` selects the download location;
+set `RECURSIVEMAS_ASSETS_DIR` to the same location before inference. Manifest paths
+are relative, so the complete directory can be copied to an offline server.
+With no local manifest, the original online loading behavior is preserved.
+
+This changes asset preparation and loading only; latent rollout still uses
+`use_cache=False`.
+
+### Run inference
+
+After preparing local assets, run the commands below. With no local manifest,
+the original on-demand download behavior is retained for the
+[RecursiveMAS reference checkpoints](https://huggingface.co/RecursiveMAS/models).
 
 ```bash
 python inference/run.py \

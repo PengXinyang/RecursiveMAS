@@ -13,7 +13,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, Dict, List, Mapping, Optional
 
-from huggingface_hub import hf_hub_download
+from local_assets import hf_hub_download
 
 
 DATASET_REPO = "livecodebench/code_generation_lite"
@@ -198,7 +198,7 @@ def load_mbppplus_records(
     subset: Optional[str] = None,
     cache_dir: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    from datasets import load_dataset
+    from local_assets import load_dataset
 
     ds = load_dataset("evalplus/mbppplus", subset, split=split, cache_dir=cache_dir)
     records: List[Dict[str, Any]] = []

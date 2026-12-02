@@ -26,7 +26,7 @@ if os.environ.get("MAS_FORCE_DISABLE_TORCHVISION", "1") == "1":
     importlib.util.find_spec = _patched_find_spec
 
 import torch
-from datasets import load_dataset
+from local_assets import load_dataset
 from tqdm import tqdm
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
