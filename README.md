@@ -263,6 +263,8 @@ We store all training data through [Hugging Face datasets](https://huggingface.c
 
 ## 🔎 Inference and Evaluation
 
+For measured inference costs, text baselines, and a four-V100 experiment sweep, see the [cost accounting guide](experiments/cost/README.md).
+
 Use `inference/run.py` to evaluate a released reference system or a locally trained, task-specific configuration.
 
 For example,

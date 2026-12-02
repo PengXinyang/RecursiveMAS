@@ -50,6 +50,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--sample_seed", type=int, default=-1)
     p.add_argument("--num_recursive_rounds", type=int, default=3)
+    p.add_argument("--method", default="ours_recursive", choices=["ours_recursive", "text_recursive", "text"],
+                   help="Text baselines are supported for sequential styles only.")
+    p.add_argument("--profile_output", default="", help="Write measured inference costs to JSON.")
+    p.add_argument("--dtype", default="auto", choices=["auto", "float16", "bfloat16", "float32"])
+    p.add_argument("--outer_dtype", default="auto", choices=["auto", "float16", "bfloat16", "float32"])
+    p.add_argument("--max_new_tokens", type=int, default=None)
+    p.add_argument("--no_answer_retry", action="store_true", help="Disable answer-format retries for controlled cost experiments.")
+    p.add_argument("--greedy", action="store_true", help="Disable sampling for a deterministic cost pilot.")
     p.add_argument("--num_samples", type=int, default=-1, help="Limit number of eval questions (-1 = all). Useful for quick canaries.")
     p.add_argument("--batch_size", type=int, default=8)
     p.add_argument("--latent_length", type=int, default=32)
@@ -255,8 +263,8 @@ def build_common_cli(args: argparse.Namespace, dataset_arg: str, dataset_split: 
         "--ans_max_new_tokens", "-1",
         "--mbppplus_timeout_s", "10",
         "--mbppplus_num_prompt_tests", "3",
-        "--dtype", "auto",
-        "--outer_dtype", "auto",
+        "--dtype", args.dtype,
+        "--outer_dtype", args.outer_dtype,
         "--trust_remote_code", str(args.trust_remote_code),
         "--enable_thinking", "0",
     ]
@@ -265,8 +273,10 @@ def build_common_cli(args: argparse.Namespace, dataset_arg: str, dataset_split: 
         out.extend(["--lcb_use_private_tests", str(args.lcb_use_private_tests), "--lcb_timeout_s", "6"])
     if args.device is not None:
         out.extend(["--device", str(args.device)])
-    out.append("--do_sample")
-    out.append("--ans")
+    if not args.greedy:
+        out.append("--do_sample")
+    if not args.no_answer_retry:
+        out.append("--ans")
     return out
 
 
@@ -329,6 +339,9 @@ def build_cli_for_style(
             "--inner_adapter_type_fallback", "ln_res_adapter",
             "--outer_adapter_type_fallback", "outer_ln_res_adapter",
         ] + common
+        cli.extend(["--method", args.method])
+        if args.result_jsonl:
+            cli.extend(["--result_jsonl", args.result_jsonl])
         return inference_mas, cli
 
     if family == "mixture":
@@ -407,6 +420,10 @@ def main() -> int:
     os.environ.setdefault("MAS_FORCE_DISABLE_TORCHVISION", "1")
 
     args = build_parser().parse_args()
+    if args.method != "ours_recursive" and not args.style.startswith("sequential_"):
+        raise ValueError("Text baselines currently support sequential styles only.")
+    if args.max_new_tokens is not None and args.max_new_tokens <= 0:
+        raise ValueError("--max_new_tokens must be positive.")
     if args.dataset.lower() == "livecodebench":
         args.dataset = "lcb"  # internal dataset key
     validate_style_dataset(args)
@@ -429,7 +446,7 @@ def main() -> int:
         repo_overrides[key.strip()] = path.strip()
     paths = resolve_style_paths(args.style, args.dataset, repo_overrides=repo_overrides)
     family = str(STYLE_SPECS[args.style]["family"])
-    max_new_tokens = infer_max_new_tokens(args.style, args.dataset)
+    max_new_tokens = args.max_new_tokens if args.max_new_tokens is not None else infer_max_new_tokens(args.style, args.dataset)
     print(f"[run] style={args.style} dataset={args.dataset} rounds={args.num_recursive_rounds} batch_size={args.batch_size} latent_length={args.latent_length} max_new_tokens={max_new_tokens}")
     module, cli = build_cli_for_style(
         args=args,
@@ -440,7 +457,20 @@ def main() -> int:
         latent_steps=args.latent_length,
         max_new_tokens=max_new_tokens,
     )
-    metric_name, metric_value, _ = run_module(module, cli)
+    if args.result_jsonl and "--result_jsonl" not in cli:
+        cli.extend(["--result_jsonl", args.result_jsonl])
+    if args.profile_output:
+        from cost_profiler import CostProfiler
+        with CostProfiler(
+            base=inference_mas,
+            modules=[inference_mas, inference_mas_mixture, inference_mas_distill, inference_mas_deliberation],
+            output_path=args.profile_output,
+            metadata=vars(args),
+        ) as profiler:
+            metric_name, metric_value, _ = run_module(module, cli)
+            profiler.metric = {"name": metric_name, "value": metric_value}
+    else:
+        metric_name, metric_value, _ = run_module(module, cli)
     print(f"[result] {metric_name}={metric_value:.2f}%")
     return 0
 

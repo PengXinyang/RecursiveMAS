@@ -96,6 +96,11 @@ _GEN_TOP_K: Optional[int] = None
 _GEN_MIN_P: Optional[float] = None
 _GEN_REPETITION_PENALTY: float = 1.0
 
+
+def record_text_message(source: str, target: str, text: str) -> None:
+    """Optional profiler hook at the point a text message enters a prompt."""
+    return None
+
 # Recommended settings per (style, dataset): the default hyperparameters applied when the
 # user passes only --style and --dataset. Fields: seed, batch_size, latent_length,
 # num_recursive_rounds; temperature is included only where it is dataset-specific (lcb).
@@ -1764,6 +1769,7 @@ def render_inputs_for_logging(
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
+    parser.add_argument("--method", default="ours_recursive", choices=["ours_recursive", "text_recursive", "text"])
     parser.add_argument("--mas_shape", type=str, default="chain", choices=["chain"])
     parser.add_argument("--dataset", type=str, default="openai/gsm8k")
     parser.add_argument("--dataset_split", type=str, default="test")
@@ -1938,7 +1944,6 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
-    args.method = "ours_recursive"
     global _GEN_TOP_K, _GEN_MIN_P, _GEN_REPETITION_PENALTY
 
     if args.mas_shape != "chain":
@@ -2130,6 +2135,8 @@ def main() -> None:
             torch.cuda.manual_seed_all(rollout_seed)
         return rollout_seed
     def build_planner_prompt_text(question: str, sample_idx: int, feedback_text: Optional[str] = None) -> str:
+        if feedback_text is not None:
+            record_text_message("solver", "planner", feedback_text)
         if is_code_eval:
             if task_types is None:
                 raise RuntimeError("Missing task_types for code planner prompt.")
@@ -2151,6 +2158,7 @@ def main() -> None:
         return prompt
 
     def build_refiner_prompt_text(question: str, planner_output: str, sample_idx: int) -> str:
+        record_text_message("planner", "refiner", planner_output)
         if is_code_eval:
             if task_types is None:
                 raise RuntimeError("Missing task_types for code refiner prompt.")
@@ -2167,6 +2175,7 @@ def main() -> None:
         return prompt
 
     def build_solver_prompt_text(question: str, refined_plan: str, sample_idx: int) -> str:
+        record_text_message("refiner", "solver", refined_plan)
         if is_code_eval:
             if task_types is None:
                 raise RuntimeError("Missing task_types for code solver prompt.")
