@@ -121,7 +121,7 @@ Pilot 可以 greedy；正式评估建议采样种子 42/43/44，num_rollouts=1�
 
 ### 服务器命令（仓库根目录）
 
-先一次性准备默认的 Sequential-Light 模型、适配器和 MATH500/MedQA 数据：
+先一次性准备全部五组参考系统的 19 个模型/适配器仓库和九个评测数据集：
 
 ```bash
 python scripts/download_assets.py
@@ -129,7 +129,7 @@ python scripts/download_assets.py
 python scripts/download_assets.py --proxy http://127.0.0.1:7890
 ```
 
-二选一执行即可。资源保存在 `local_assets/`，后续单卡与四卡命令自动离线读取，不需要填写四个 `--ckpt_override`。重复执行下载脚本会跳过已完成资源；缺失资源会报错提示补下。其他数据集可用 `--datasets` 指定，细节见 `inference/README.md`。latent 的 `use_cache=False` 保持不变。
+二选一执行即可。资源保存在 `local_assets/`，后续单卡与四卡命令自动离线读取，不需要填写四个 `--ckpt_override`。默认 MedQA 已改为完整的 1,273 道四选项测试题；旧的仓库 300 题属于另一评测子集，比较结果时须记录数据来源。重复执行会跳过已完成资源，失败项记录在 `local_assets/download_report.json`，其他资源继续下载；存在失败项时退出码为 1。需要原来的轻量资源组合时运行 `python scripts/download_assets.py --preset light`（包含旧 300 题 MedQA）。细节见 `inference/README.md`。latent 的 `use_cache=False` 保持不变。
 
 然后执行单卡 canary；只有要替换为自己训练的 checkpoint 时才需要 `--ckpt_override role=PATH`：
 

@@ -440,8 +440,8 @@ def main() -> int:
         if not (recommended and "temperature" in recommended):
             args.temperature = 0.2
     repo_root = Path(__file__).resolve().parent
-    dataset_arg = resolve_medqa_dataset_arg(args.dataset, repo_root)
     dataset_split = infer_dataset_split(args.dataset, args.dataset_split)
+    dataset_arg = resolve_medqa_dataset_arg(args.dataset, repo_root, dataset_split=dataset_split)
     repo_overrides: Dict[str, str] = {}
     for item in args.ckpt_override:
         if "=" not in item:

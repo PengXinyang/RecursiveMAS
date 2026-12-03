@@ -46,7 +46,12 @@ def fake_snapshot(**kwargs):
 def fake_hub_file(**kwargs):
     target = Path(kwargs["local_dir"]) / kwargs["filename"]
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text('{"question_id":"test"}\n', encoding="utf-8")
+    if kwargs["repo_id"] == "GBaker/MedQA-USMLE-4-options":
+        rows = [{"question": "Which is correct?", "options": {"A": "one", "B": "two", "C": "three", "D": "four"},
+                 "answer_idx": "B", "answer": "two"}]
+        target.write_text("\n".join(json.dumps(row) for row in rows), encoding="utf-8")
+    else:
+        target.write_text('{"question_id":"test"}\n', encoding="utf-8")
     return str(target)
 
 
@@ -76,6 +81,8 @@ class AssetTests(unittest.TestCase):
         return downloader.build_parser().parse_args(list(flags))
 
     def prepare(self, *flags, **backends):
+        if "--preset" not in flags:
+            flags = ("--preset", "light", *flags)
         return downloader.prepare(self.args(*flags), **{
             "snapshot_download": fake_snapshot,
             "load_dataset": lambda *args, **kwargs: SavedDataset(),
@@ -84,12 +91,14 @@ class AssetTests(unittest.TestCase):
         })
 
     def test_dry_run_requires_no_downloads_or_directories(self):
-        plan = self.prepare("--dry_run", snapshot_download=no_network, load_dataset=no_network, hub_download=no_network)
-        self.assertEqual(len(plan["models"]), 4)
-        self.assertEqual([s["name"] for s in plan["datasets"]], ["math500", "medqa"])
+        self.assertEqual(self.args().preset, "all")
+        plan = self.prepare("--preset", "all", "--dry_run", snapshot_download=no_network, load_dataset=no_network, hub_download=no_network)
+        self.assertEqual(len(plan["models"]), 19)
+        self.assertEqual({s["name"] for s in plan["datasets"]}, set(local_assets.DATASET_SPECS))
+        self.assertEqual(next(s for s in plan["datasets"] if s["name"] == "medqa")["source"], "full")
         self.assertFalse(self.root.exists())
 
-    def test_default_prepare_and_second_run_are_idempotent(self):
+    def test_light_prepare_and_second_run_are_idempotent(self):
         manifest = self.prepare()
         self.assertEqual(len(manifest["models"]), 4)
         self.assertEqual(len(manifest["datasets"]), 1)
@@ -143,7 +152,7 @@ class AssetTests(unittest.TestCase):
                 raise OSError("simulated interrupted download")
             return fake_snapshot(**kwargs)
         with self.assertRaisesRegex(OSError, "interrupted"):
-            self.prepare(snapshot_download=interrupted)
+            self.prepare("--fail_fast", snapshot_download=interrupted)
         self.assertEqual(len(local_assets.read_manifest()["models"]), 1)
         resumed = []
         def resume(**kwargs):
@@ -157,7 +166,7 @@ class AssetTests(unittest.TestCase):
         def interrupted(**kwargs):
             raise OSError("simulated first-download interruption")
         with self.assertRaisesRegex(OSError, "interruption"):
-            self.prepare(snapshot_download=interrupted)
+            self.prepare("--fail_fast", snapshot_download=interrupted)
         self.assertEqual(local_assets.read_manifest()["models"], {})
         with self.assertRaisesRegex(FileNotFoundError, "not prepared"):
             hf_resolver.snapshot_repo("RecursiveMAS/Sequential-Light-Planner-Qwen3-1.7B")
@@ -191,6 +200,77 @@ class AssetTests(unittest.TestCase):
     def test_manifest_paths_cannot_escape_assets_directory(self):
         with self.assertRaisesRegex(ValueError, "escapes"):
             local_assets.asset_path(self.root, "../outside")
+
+    def test_all_models_and_all_datasets_prepare_without_extra_flags(self):
+        manifest = self.prepare("--preset", "all")
+        self.assertEqual(len(manifest["models"]), 19)
+        self.assertEqual(len(manifest["datasets"]), 7)
+        self.assertEqual(len(manifest["hub_files"]), 6)
+        self.assertEqual(manifest["evaluation_files"]["medqa"]["variant"], "full")
+        self.assertFalse(manifest["failed_assets"])
+        self.prepare("--preset", "all", snapshot_download=no_network, load_dataset=no_network, hub_download=no_network)
+
+    def test_failure_does_not_prevent_other_resources_and_rerun_only_retries_failed(self):
+        failed_repo = "RecursiveMAS/Sequential-Light-Critic-Llama3.2-1B"
+        def download(**kwargs):
+            if kwargs["repo_id"] == failed_repo:
+                raise PermissionError("simulated gated repository")
+            return fake_snapshot(**kwargs)
+        with contextlib.redirect_stderr(io.StringIO()):
+            manifest = self.prepare("--preset", "all", snapshot_download=download)
+        self.assertEqual(len(manifest["models"]), 18)
+        self.assertEqual(len(manifest["failed_assets"]), 1)
+        self.assertIn("medqa", manifest["evaluation_files"])
+        report = json.loads((self.root / "download_report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["status"], "incomplete")
+        retried = []
+        def retry(**kwargs):
+            retried.append(kwargs["repo_id"])
+            return fake_snapshot(**kwargs)
+        manifest = self.prepare("--preset", "all", snapshot_download=retry, load_dataset=no_network, hub_download=no_network)
+        self.assertEqual(retried, [failed_repo])
+        self.assertFalse(manifest["failed_assets"])
+
+    def test_full_medqa_upgrades_old_bundled_manifest_and_preserves_bundled_file(self):
+        self.prepare()
+        old = local_assets.prepared_medqa()
+        old_contents = old.read_bytes()
+        self.prepare("--datasets_only", "--datasets", "medqa", "--medqa_source", "full")
+        full = local_assets.prepared_medqa("test")
+        self.assertNotEqual(full, old)
+        self.assertEqual(old.read_bytes(), old_contents)
+        rows = json.loads(full.read_text(encoding="utf-8"))
+        self.assertEqual(rows[0]["answer"], "B")
+        self.assertEqual(rows[0]["options"][1], "B. two")
+        self.prepare("--datasets_only", "--datasets", "medqa", "--medqa_source", "bundled")
+        self.assertEqual(local_assets.prepared_medqa(), old)
+
+    def test_failed_full_medqa_upgrade_does_not_silently_use_bundled_subset(self):
+        self.prepare()
+        def failed(**kwargs):
+            raise OSError("simulated MedQA network error")
+        with contextlib.redirect_stderr(io.StringIO()):
+            manifest = self.prepare("--datasets_only", "--datasets", "medqa", "--medqa_source", "full", hub_download=failed)
+        self.assertTrue(manifest["failed_assets"])
+        with self.assertRaisesRegex(FileNotFoundError, "was not prepared"):
+            local_assets.prepared_medqa("test")
+
+    def test_medqa_test_and_train_remain_separately_selectable(self):
+        for split in ("test", "train"):
+            self.prepare("--datasets_only", "--datasets", "medqa", "--medqa_source", "full", "--dataset_split", split)
+        self.assertIn("test", local_assets.prepared_medqa("test").parts)
+        self.assertIn("train", local_assets.prepared_medqa("train").parts)
+        with self.assertRaisesRegex(FileNotFoundError, "was not prepared"):
+            local_assets.prepared_medqa("validation")
+
+    def test_medqa_normalization_rejects_invalid_gold_and_five_option_rows(self):
+        row = {"question": "test", "options": {label: label for label in "ABCD"}, "answer_idx": "Z"}
+        with self.assertRaisesRegex(ValueError, "answer_idx"):
+            downloader.normalize_medqa([row])
+        row["answer_idx"] = "A"
+        row["options"]["E"] = "extra option"
+        with self.assertRaisesRegex(ValueError, "four options"):
+            downloader.normalize_medqa([row])
 
 
 if __name__ == "__main__":

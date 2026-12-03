@@ -16,7 +16,7 @@ MANIFEST_NAME = "manifest.json"
 
 DATASET_SPECS = {
     "math500": ("HuggingFaceH4/MATH-500", None, "test"),
-    "medqa": (None, None, "train"),
+    "medqa": ("GBaker/MedQA-USMLE-4-options", None, "test"),
     "gpqa": ("Idavidrein/gpqa", "gpqa_diamond", "train"),
     "mbppplus": ("evalplus/mbppplus", None, "test"),
     "aime25": ("math-ai/aime25", None, "test"),
@@ -97,11 +97,31 @@ def prepared_model(repo_id: str) -> Path | None:
     return checked_path(assets_root(), record)
 
 
-def prepared_medqa() -> Path | None:
+def prepared_medqa(split: str | None = None) -> Path | None:
     manifest = read_manifest()
     if manifest is None:
         return None
-    record = manifest.get("bundled", {}).get("medqa")
+    selection = manifest.get("medqa_selection")
+    if selection:
+        if selection["source"] == "full":
+            requested = split or selection["split"]
+            record = manifest.get("medqa_splits", {}).get(requested)
+            if record is None:
+                raise FileNotFoundError(f"Full MedQA split {requested!r} was not prepared. Run "
+                                        f"scripts/download_assets.py --datasets_only --datasets medqa --dataset_split {requested}.")
+        else:
+            record = manifest.get("bundled", {}).get("medqa")
+            if record is None:
+                raise FileNotFoundError("Bundled MedQA was not prepared. Run scripts/download_assets.py --preset light.")
+        return checked_path(assets_root(), record)
+    record = manifest.get("evaluation_files", {}).get("medqa")
+    if record and record.get("variant") == "full" and split:
+        record = manifest.get("medqa_splits", {}).get(split)
+        if record is None:
+            raise FileNotFoundError(f"MedQA split {split!r} was not prepared. Run "
+                                    f"scripts/download_assets.py --datasets_only --datasets medqa --dataset_split {split}.")
+    if record is None:
+        record = manifest.get("bundled", {}).get("medqa")
     return checked_path(assets_root(), record) if record else None
 
 

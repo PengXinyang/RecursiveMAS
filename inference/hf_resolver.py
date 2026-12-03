@@ -75,11 +75,11 @@ def infer_adapter_task_for_dataset(dataset: str) -> str:
     return "math"
 
 
-def resolve_medqa_dataset_arg(dataset: str, release_code_root: Path) -> str:
+def resolve_medqa_dataset_arg(dataset: str, release_code_root: Path, dataset_split: Optional[str] = None) -> str:
     key = str(dataset or "").strip().lower()
     if key not in {"medqa", "local/medqa"}:
         return dataset
-    prepared = prepared_medqa()
+    prepared = prepared_medqa(dataset_split)
     if prepared is not None:
         return str(prepared)
     default_path = (release_code_root / "dataset" / "medqa.json").resolve()

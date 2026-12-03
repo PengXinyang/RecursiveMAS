@@ -111,7 +111,8 @@ Install the required packages:
 pip install -r requirements.txt
 ```
 
-Prepare the Sequential-Light models/adapters and MATH500/MedQA assets once:
+Prepare all five released systems (19 model/adapter repositories) and all nine
+evaluation datasets once:
 
 ```bash
 python scripts/download_assets.py
@@ -120,6 +121,10 @@ python scripts/download_assets.py
 Subsequent inference and cost experiments automatically read `local_assets/`
 offline, without checkpoint-path arguments. See [local asset preparation](inference/README.md#prepare-local-assets-once)
 for proxy settings, other datasets/styles, and custom storage locations.
+For the previous Sequential-Light/MATH500/bundled-MedQA subset, use
+`python scripts/download_assets.py --preset light`. The new full preset uses the
+complete 1,273-question MedQA four-option test set. Interrupted or failed assets
+can be retried with the same command; see `local_assets/download_report.json`.
 
 For Deliberation-style runs on the search datasets (`bamboogle`, `hotpotqa`), the Tool-Caller agent queries a real web-search API (e.g., Tavily). Please put your Search API key in a plain-text file and pass it with `--tavily_keys_file`:
 
