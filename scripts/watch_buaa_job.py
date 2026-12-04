@@ -144,6 +144,11 @@ async def remote_tick(config, endpoint, password):
         async with connection.start_sftp_client() as sftp:
             home = await sftp.realpath('.')
             remote = home + '/.cache/recursivemas-watch/' + config['job']
+            run_id = config.get('run_id', '')
+            if run_id:
+                if not re.fullmatch(r'[A-Za-z0-9_-]+', run_id):
+                    raise ValueError('Invalid continuation run identifier.')
+                remote += '/' + run_id
             await sftp.makedirs(remote, exist_ok=True)
             state_file = remote + '/state.json'
             if await sftp.exists(state_file):
@@ -193,11 +198,16 @@ if [[ -z "$project" ]]; then
 fi
 if [[ -z "$project" ]]; then echo 'RecursiveMAS project not found'; exit 71; fi
 cd "$project"
-exec python __WORKER__ --job __JOB__ --repo __SOURCE__ --project "$project" --state-dir __REMOTE__
+exec python __WORKER__ --job __JOB__ --repo __SOURCE__ --project "$project" --state-dir __REMOTE__ __PLAN_ARGS__
 '''
             for key, value in [('__WORKER__', remote + '/source/experiments/cost/remote_buaa_queue.py'),
                                ('__JOB__', config['job']), ('__SOURCE__', remote + '/source'), ('__REMOTE__', remote)]:
                 bootstrap = bootstrap.replace(key, shlex.quote(value))
+            plan = config.get('plan', 'pilot')
+            if plan not in {'pilot', 'validation'}:
+                raise ValueError('Unknown experiment queue plan.')
+            plan_args = ['--plan', plan] + (['--run-id', run_id] if run_id else [])
+            bootstrap = bootstrap.replace('__PLAN_ARGS__', shlex.join(plan_args))
             async with sftp.open(remote + '/bootstrap.zsh', 'w') as stream:
                 await stream.write(bootstrap)
             # Persist launch intent first. A lost SSH reply must not launch twice.

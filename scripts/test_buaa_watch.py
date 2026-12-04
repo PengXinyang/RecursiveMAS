@@ -58,6 +58,25 @@ class WatchTests(unittest.TestCase):
             self.assertFalse(later.exists())
             self.assertEqual(json.loads((root / 'a/status.json').read_text())['exit_code'], 7)
 
+    def test_validation_has_paired_hundred_question_jobs_and_full_medqa(self):
+        with tempfile.TemporaryDirectory(dir=TEMP) as temporary:
+            root = Path(temporary)
+            jobs = queue.build_queue(ROOT, root, 'validation')
+            inference = [job for job in jobs if job.get('profile')]
+            self.assertEqual(len(inference), 11)
+            self.assertEqual(sum(job['label'].startswith('math500_confirm/') for job in inference), 7)
+            self.assertEqual(sum(job['label'].startswith('medqa_confirm/') for job in inference), 4)
+            self.assertIn('ours_recursive_r3_m16', inference[0]['label'])
+            for job in inference:
+                command = job['command']
+                for flag, value in [('--num_samples', '100'), ('--batch_size', '1'),
+                                    ('--sample_seed', '42'), ('--max_new_tokens', '1000')]:
+                    self.assertEqual(command[command.index(flag) + 1], value)
+            medqa_prepare = next(i for i, job in enumerate(jobs) if job['label'] == 'prepare_medqa_full')
+            medqa_inference = next(i for i, job in enumerate(jobs) if job['label'].startswith('medqa_confirm/'))
+            self.assertLess(medqa_prepare, medqa_inference)
+            self.assertIn('full', jobs[medqa_prepare]['command'])
+
     def test_completed_stage_is_not_repeated(self):
         with tempfile.TemporaryDirectory(dir=TEMP) as temporary:
             root = Path(temporary)

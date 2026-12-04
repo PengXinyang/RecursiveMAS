@@ -23,6 +23,15 @@
 3. m 扫描：每配置二十题，R=3，m=8/16/32/64，四个 latent 配置加一个 text 配置。
 4. 每组扫描结束自动生成 `summary.csv`。
 
+首轮完成后，`plan=validation` 可追加独立的验证队列：MATH500 每配置 100 题，
+R=1/2/3、m=32 的六个 text/latent 配对配置，加上 R=3、m=16；MedQA 完整
+四选项测试集抽取 100 题，R=1/3、m=32 的四个配对配置，共 11 个推理配置。
+同一数据集各配置都使用 sample_seed=42、batch=1、greedy、输出上限 1000。
+MedQA 在该阶段开始前准备完整版本，保留原有 MATH500 和模型资产。
+`run_id`（字母、数字、下划线或短横线）为追加运行创建独立控制目录和结果目录，
+不覆盖首轮状态。先执行 m=16 的新配置，再执行完整的配对扫描。
+此计划属于开销验证，不因 100 题的准确率估计而认定某个配置优于另一配置。
+
 结果位于服务器项目的
 `experiments/cost/results/auto_<job-id>/`。
 远端控制文件位于 `$HOME/.cache/recursivemas-watch/<job-id>/`。
@@ -43,7 +52,7 @@ python scripts/watch_buaa_job.py --config .cache/portal_access/job-<id>/config.j
 
 配置字段：`job`, `user`, `url`, `pwsh`, `edge`, `profile`, `portal_script`,
 `credential_file`, `state_dir`, `python_packages`, `snapshot`, `revision`,
-`interval_seconds`。`python_packages` 指向安装 asyncssh 及其依赖的目录；
+`interval_seconds`，以及可选的 `plan`、`run_id`。`python_packages` 指向安装 asyncssh 及其依赖的目录；
 `snapshot` 是 `git archive --format=tar HEAD` 生成的源码包。
 启动前可用 `--once` 验证页面检查；`python scripts/test_buaa_watch.py` 验证
 队列顺序、失败停止与重复启动保护，无需 GPU。

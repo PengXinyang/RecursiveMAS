@@ -26,9 +26,33 @@ def atomic_json(path, value):
     temporary.replace(path)
 
 
-def build_queue(repo, output):
+def build_queue(repo, output, plan='pilot'):
     sys.path.insert(0, str(repo / 'experiments' / 'cost'))
     from launch_v100 import make_jobs
+    if plan == 'validation':
+        jobs = []
+        for dataset, rounds in [('math500', [1, 2, 3]), ('medqa', [1, 3])]:
+            if dataset == 'medqa':
+                jobs.append(dict(label='prepare_medqa_full', folder=str(output / 'prepare_medqa_full'),
+                                 command=[sys.executable, 'scripts/download_assets.py', '--datasets_only',
+                                          '--datasets', 'medqa', '--medqa_source', 'full', '--fail_fast']))
+            root = output / (dataset + '_confirm')
+            root.mkdir(parents=True, exist_ok=True)
+            args = argparse.Namespace(seeds=[42], rounds=rounds, latent_lengths=[32], samples=100,
+                                      batch_size=1, dataset=dataset, max_new_tokens=1000,
+                                      greedy=True, ckpt_override=[])
+            sweep = make_jobs(args, root)
+            if dataset == 'math500':
+                args.rounds, args.latent_lengths = [3], [16]
+                extra = [job for job in make_jobs(args, root) if 'ours_recursive' in job['label']]
+                # Start with a new, relatively short latent configuration while
+                # retaining paired text/latent comparisons on identical questions.
+                sweep = extra + sweep
+            atomic_json(root / 'manifest.json', sweep)
+            jobs += [{**job, 'label': root.name + '/' + job['label'], 'profile': True} for job in sweep]
+            jobs.append(dict(label=root.name + '/summarize', folder=str(root / 'summary_log'),
+                             command=[sys.executable, 'experiments/cost/summarize.py', str(root)]))
+        return jobs
     common = [sys.executable, 'inference/run.py', '--style', 'sequential_light',
               '--dataset', 'math500', '--method', 'ours_recursive', '--num_samples', '2',
               '--batch_size', '1', '--num_recursive_rounds', '1', '--latent_length', '8',
@@ -90,7 +114,11 @@ def main():
     parser.add_argument('--repo', type=Path, required=True)
     parser.add_argument('--project', type=Path, required=True)
     parser.add_argument('--state-dir', type=Path, required=True)
+    parser.add_argument('--plan', choices=['pilot', 'validation'], default='pilot')
+    parser.add_argument('--run-id', default='')
     args = parser.parse_args()
+    if args.run_id and (not args.run_id.replace('-', '').replace('_', '').isalnum()):
+        parser.error('--run-id must contain only letters, numbers, hyphens or underscores.')
     args.state_dir.mkdir(parents=True, exist_ok=True)
     lock = (args.state_dir / 'queue.lock').open('a')
     try:
@@ -107,10 +135,12 @@ def main():
             previous.update(status='failed', error='Prior runner stopped unexpectedly; manual review required.', updated=now())
             atomic_json(state_path, previous)
             return 1
-    output = args.project / 'experiments' / 'cost' / 'results' / ('auto_' + args.job)
+    output_name = 'auto_' + args.job + ('_' + args.run_id if args.run_id else '')
+    output = args.project / 'experiments' / 'cost' / 'results' / output_name
     output.mkdir(parents=True, exist_ok=True)
     state = dict(job=args.job, status='preparing', pid=os.getpid(), project=str(args.project),
-                 source=str(args.repo), output=str(output), started=now(), use_cache=False)
+                 source=str(args.repo), output=str(output), started=now(), use_cache=False,
+                 plan=args.plan, run_id=args.run_id)
     guard = threading.Lock()
     def update(**values):
         with guard:
@@ -154,7 +184,7 @@ def main():
         prefix = [dict(label='prepare_assets', folder=str(output / 'prepare_assets'),
                        command=[sys.executable, 'scripts/download_assets.py', '--styles', 'sequential_light',
                                 '--datasets', 'math500', '--assets_dir', assets, '--fail_fast'])]
-        run_queue(prefix + build_queue(args.repo, output), args.repo, args.state_dir, update)
+        run_queue(prefix + build_queue(args.repo, output, args.plan), args.repo, args.state_dir, update)
         update(status='complete', finished=now())
         return 0
     except Exception as exc:
