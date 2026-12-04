@@ -59,7 +59,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--profile_output", default="", help="Write measured inference costs to JSON.")
     p.add_argument("--dtype", default="auto", choices=["auto", "float16", "bfloat16", "float32"])
     p.add_argument("--outer_dtype", default="auto", choices=["auto", "float16", "bfloat16", "float32"])
-    p.add_argument("--max_new_tokens", type=int, default=None)
+    p.add_argument("--max_new_tokens", type=int, default=None,
+                   help="Text output limit per generation stage; defaults to 1000 for sequential_light/math500.")
     p.add_argument("--no_answer_retry", action="store_true", help="Disable answer-format retries for controlled cost experiments.")
     p.add_argument("--greedy", action="store_true", help="Disable sampling for a deterministic cost pilot.")
     p.add_argument("--num_samples", type=int, default=-1, help="Limit number of eval questions (-1 = all). Useful for quick canaries.")

@@ -1,9 +1,13 @@
 # inference_utils.py
 
-import re
-from typing import Optional, Tuple
+from __future__ import annotations
 
-import torch
+from fractions import Fraction
+import re
+from typing import TYPE_CHECKING, Optional, Tuple
+
+if TYPE_CHECKING:
+    import torch
 
 
 _GSM8K_KEYS = {"gsm8k", "openai/gsm8k"}
@@ -232,14 +236,26 @@ def medqa_gold_to_choice(sample: dict, default_choice: str = "A") -> str:
 
 def extract_boxed_answer(text: str) -> Optional[str]:
     text = _ensure_text(text)
-    boxed = re.findall(r"\\boxed\{([^{}]+)\}", text)
-    if boxed:
-        return boxed[-1].strip()
-    else:
-        boxed = re.findall(r"\\boxed\{(.*)\}", text)
-        if boxed:
-            return boxed[-1].strip()
+    matches = list(re.finditer(r"\\boxed\s*\{", text))
+    if not matches:
+        return None
 
+    # The last box is the final answer. Count nested braces instead of using
+    # a greedy regex, which can swallow later equations or lose fractions.
+    start = matches[-1].end()
+    depth = 1
+    pos = start
+    while pos < len(text):
+        if text[pos] == "\\":
+            pos += 2  # Escaped braces (\{ and \}) do not close the box.
+            continue
+        if text[pos] == "{":
+            depth += 1
+        elif text[pos] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start:pos].strip() or None
+        pos += 1
     return None
 
 
@@ -248,6 +264,9 @@ def extract_pred_answer(text: str) -> Optional[str]:
     boxed = extract_boxed_answer(text)
     if boxed is not None:
         return boxed
+    if re.search(r"\\boxed\s*\{", text):
+        # An empty or unfinished final box must not reuse an earlier answer.
+        return None
 
     final_matches = re.findall(r"Final\s+Answer\s*:\s*(.+)$", text, flags=re.IGNORECASE | re.MULTILINE)
     if final_matches:
@@ -369,6 +388,46 @@ def normalize_int_from_first_number(text: str) -> str:
         return ""
 
 
+def normalize_math_answer_string(text: str) -> str:
+    """Compare complete math answers without discarding signs or structure.
+
+    Numeric scalars use exact rational equality. Other answers use conservative
+    LaTeX equality; this is not a general symbolic-equivalence grader.
+    """
+    normalized = _ensure_text(text).strip()
+    for left, right in (("$$", "$$"), (r"\[", r"\]"), (r"\(", r"\)"), ("$", "$")):
+        if normalized.startswith(left) and normalized.endswith(right):
+            normalized = normalized[len(left):-len(right)].strip()
+            break
+    normalized = re.sub(r"\\(?:left|right)\b", "", normalized)
+    normalized = normalized.replace(r"\dfrac", r"\frac").replace(r"\tfrac", r"\frac")
+    normalized = re.sub(r"\\(?:[,;!:]|quad\b|qquad\b)", "", normalized)
+    # Keep word boundaries: removing whitespace inside \text{...} or prose
+    # would make distinct text such as 'a b' and 'ab' identical.
+    normalized = re.sub(r"(?<=\w)\s+(?=\w)", " ", normalized)
+    normalized = re.sub(r"(?<!\w)\s+|\s+(?!\w)", "", normalized)
+    if not normalized:
+        return ""
+
+    number = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
+    try:
+        if re.fullmatch(number, normalized):
+            value = Fraction(normalized)
+        else:
+            fraction = re.fullmatch(rf"({number})/({number})", normalized)
+            latex_fraction = re.fullmatch(rf"([+-]?)\\frac\{{({number})\}}\{{({number})\}}", normalized)
+            if fraction:
+                value = Fraction(fraction[1]) / Fraction(fraction[2])
+            elif latex_fraction:
+                sign = -1 if latex_fraction[1] == "-" else 1
+                value = sign * Fraction(latex_fraction[2]) / Fraction(latex_fraction[3])
+            else:
+                return "latex:" + normalized
+    except (ValueError, ZeroDivisionError):
+        return "latex:" + normalized
+    return f"rational:{value.numerator}/{value.denominator}"
+
+
 def normalize_date_string(text: str) -> str:
     text = normalize_freeform_answer_string(text)
     if not text:
@@ -444,31 +503,10 @@ def compare_answers(
         if pred_answer is None:
             return gold_answer, None, False, "", ""
 
-        strategies = [
-            ("intpart", normalize_int_from_first_number),
-            ("latex_text", normalize_latex_text_string),
-            ("nospace", normalize_raw_no_space),
-            ("digits", normalize_answer_string),
-        ]
-
-        fallback_gold = ""
-        fallback_pred = ""
-        for strategy_name, strategy_fn in strategies:
-            gold_norm = strategy_fn(gold_answer)
-            pred_norm = strategy_fn(pred_answer)
-            if gold_norm and pred_norm and not fallback_gold:
-                fallback_gold = f"{strategy_name}:{gold_norm}"
-                fallback_pred = f"{strategy_name}:{pred_norm}"
-            if gold_norm and pred_norm and gold_norm == pred_norm:
-                return (
-                    gold_answer,
-                    pred_answer,
-                    True,
-                    f"{strategy_name}:{gold_norm}",
-                    f"{strategy_name}:{pred_norm}",
-                )
-
-        return gold_answer, pred_answer, False, fallback_gold, fallback_pred
+        gold_norm = normalize_math_answer_string(gold_answer)
+        pred_norm = normalize_math_answer_string(pred_answer)
+        correct = bool(gold_norm and pred_norm and gold_norm == pred_norm)
+        return gold_answer, pred_answer, correct, gold_norm, pred_norm
 
     pred_answer = extract_pred_answer(pred_text)
     if pred_answer is None:

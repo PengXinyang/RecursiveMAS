@@ -146,7 +146,7 @@ class CostTests(unittest.TestCase):
 
     def test_runner_passes_controlled_experiment_flags(self):
         tree = ast.parse((REPO / "inference/run.py").read_text(encoding="utf-8"))
-        names = {"build_parser", "infer_temperature", "build_common_cli", "build_cli_for_style"}
+        names = {"build_parser", "infer_temperature", "infer_max_new_tokens", "build_common_cli", "build_cli_for_style"}
         statements = [x for x in tree.body if isinstance(x, ast.FunctionDef) and x.name in names]
         module = ast.Module(body=[ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0)] + statements, type_ignores=[])
         ast.fix_missing_locations(module)
@@ -156,15 +156,66 @@ class CostTests(unittest.TestCase):
         exec(compile(module, "repository_runner", "exec"), scope)
         args = scope["build_parser"]().parse_args(["--style", "sequential_light", "--dataset", "math500",
             "--method", "text_recursive", "--greedy", "--no_answer_retry", "--dtype", "float16",
-            "--outer_dtype", "float16", "--result_jsonl", "predictions.jsonl"])
+            "--outer_dtype", "float16", "--max_new_tokens", "128", "--result_jsonl", "predictions.jsonl"])
+        self.assertEqual(scope["infer_max_new_tokens"]("sequential_light", "math500"), 1000)
+        self.assertEqual(args.max_new_tokens, 128)
         paths = {key: key for key in ("planner", "critic", "solver", "planner_adapter", "critic_adapter", "solver_adapter", "outer_12", "outer_23", "outer_31")}
-        returned, cli = scope["build_cli_for_style"](args, "sequential", "math500", "test", paths, 32, 256)
+        returned, cli = scope["build_cli_for_style"](args, "sequential", "math500", "test", paths, 32, args.max_new_tokens)
         self.assertIs(returned, sentinel)
         self.assertEqual(cli[cli.index("--method") + 1], "text_recursive")
         self.assertEqual(cli[cli.index("--dtype") + 1], "float16")
+        self.assertEqual(cli[cli.index("--max_new_tokens") + 1], "128")
         self.assertIn("--result_jsonl", cli)
         self.assertNotIn("--do_sample", cli)
         self.assertNotIn("--ans", cli)
+
+    def test_log_templates_do_not_add_text_messages(self):
+        tree = ast.parse((REPO / "inference/inference_utils/inference_mas.py").read_text(encoding="utf-8"))
+        main = next(x for x in tree.body if isinstance(x, ast.FunctionDef) and x.name == "main")
+        helpers = [x for x in main.body if isinstance(x, ast.FunctionDef) and x.name in {
+            "build_planner_prompt_text", "build_refiner_prompt_text", "build_solver_prompt_text"}]
+        branch = next(x for x in ast.walk(main) if isinstance(x, ast.If)
+                      and ast.unparse(x.test) == "args.method == 'text_recursive'")
+        log_template = next(x for x in ast.walk(main) if isinstance(x, ast.Assign)
+                            and any(isinstance(t, ast.Name) and t.id == "a1_roundk_prompts" for t in x.targets))
+
+        def compiled(statements):
+            module = ast.Module(body=[ast.ImportFrom(module="__future__",
+                names=[ast.alias(name="annotations")], level=0)] + statements, type_ignores=[])
+            ast.fix_missing_locations(module)
+            return compile(module, "repository_text_messages", "exec")
+
+        for rounds in (1, 2, 3):
+            with self.subTest(rounds=rounds):
+                messages = []
+                scope = {
+                    "questions": ["q1", "q2"], "planner_questions": ["q1", "q2"],
+                    "agent1_inputs": ["prompt1", "prompt2"], "is_code_eval": False,
+                    "planner_soften_step_template": False, "refiner_force_plan_only": False,
+                    "FEEDBACK_SLOT": "<feedback>",
+                    "record_text_message": lambda *args: messages.append(args),
+                    "build_math_planner_prompt": lambda q: q,
+                    "build_math_planner_prompt_with_feedback_slot": lambda q: q + "<feedback>",
+                    "build_math_refiner_prompt": lambda q, text: q + text,
+                    "build_math_solver_prompt": lambda q, text, args: q + text,
+                    "postprocess_planner_outputs": lambda outputs, stage: outputs,
+                    "postprocess_refiner_outputs": lambda outputs, stage: outputs,
+                    "args": types.SimpleNamespace(num_recursive_rounds=rounds, batch_size=1,
+                        max_new_tokens=1000, do_sample=False, temperature=0.6, top_p=0.95),
+                    "planner_stage_max_new_tokens": 1000,
+                    "planner_model": "planner", "refiner_model": "refiner", "solver_model": "solver",
+                    "device": "cpu", "model_dtype": None, "trust_remote_code": False, "enable_thinking": False,
+                    "run_text_generation_stage": lambda **kw: (
+                        [kw["stage_name"]] * len(kw["user_prompts"]), kw["user_prompts"]),
+                }
+                exec(compiled(helpers + [log_template]), scope)
+                self.assertEqual(messages, [])  # Includes the R=1 canary case.
+                exec(compiled(branch.body), scope)
+                self.assertEqual(len(messages), 2 * (3 * rounds - 1))
+                self.assertEqual(sum(src == "solver" for src, _, _ in messages), 2 * (rounds - 1))
+                before = list(messages)
+                exec(compiled([log_template]), scope)
+                self.assertEqual(messages, before)
 
     def test_incoming_mixture_latents(self):
         x = [Tensor(np.zeros((8, 4))), Tensor(np.zeros((8, 4)))]

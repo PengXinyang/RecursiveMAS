@@ -109,7 +109,7 @@ R=3、m=32 时，latent 重算位置数约为假设 cache 情况的 30.4 倍。�
 
 | 阶段 | 配置 | 目的 |
 | --- | --- | --- |
-| Canary | 1 卡，2 题，R=1，m=8，最多 128 输出 | 验证模型、适配器、FP16、数据、显存与计数器 |
+| Canary | 1 卡，2 题，R=1，m=8，最多 1000 输出 | 验证模型、适配器、FP16、数据、显存、计数器和完整答案 |
 | Pilot | 4 卡各跑独立配置；固定 20 题；R=1/2/3，m=8/16/32/64/80，seed=42 | 定位瓶颈与 OOM，18 个配置（含 3 个文本基线） |
 | 正式评估 | MATH500 500 题，3 个随机种子，相同模型与题目顺序 | 54 个配置；获得准确率和开销的配对比较 |
 | 迁移检查 | MedQA 固定子集，加载对应任务 checkpoint | 看不同问题长度/结构是否改变最优预算 |
@@ -131,16 +131,26 @@ python scripts/download_assets.py --proxy http://127.0.0.1:7890
 
 二选一执行即可。资源保存在 `local_assets/`，后续单卡与四卡命令自动离线读取，不需要填写四个 `--ckpt_override`。默认 MedQA 已改为完整的 1,273 道四选项测试题；旧的仓库 300 题属于另一评测子集，比较结果时须记录数据来源。重复执行会跳过已完成资源，失败项记录在 `local_assets/download_report.json`，其他资源继续下载；存在失败项时退出码为 1。需要原来的轻量资源组合时运行 `python scripts/download_assets.py --preset light`（包含旧 300 题 MedQA）。细节见 `inference/README.md`。latent 的 `use_cache=False` 保持不变。
 
-然后执行单卡 canary；只有要替换为自己训练的 checkpoint 时才需要 `--ckpt_override role=PATH`：
+然后执行单卡 canary；只有要替换为自己训练的 checkpoint 时才需要 `--ckpt_override role=PATH`。
+之前的 `--max_new_tokens 128` 是人为设置的快速检查预算，不是模型上下文上限；
+该参数限制每次文本生成的新 token 数，和 `--latent_length` 独立。
+Sequential-Light/MATH500 未显式指定时默认使用 1000。128 可能截断推理和最终答案，
+因此复测使用 1000 并另存 `canary_1000/`，保留第一次测试的原始输出。
+1000 仍是上限，实际生成遇到 EOS 可以提前结束，也仍需检查是否截断。
+
+数学评分现已改为完整答案比较：纯数字和分数做精确有理数比较，其他答案做保留符号和
+括号结构的保守 LaTeX 匹配，不再按首个整数或去符号后的数字判对；这不是通用符号代数
+等价判定器。嵌套 `\boxed{...}` 使用配对括号提取。修复前的数学准确率需要重新评分，
+不能与新结果直接混用。日志模板构造也不再计作实际文本通信。
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 python inference/run.py \
   --style sequential_light --dataset math500 --num_samples 2 \
   --num_recursive_rounds 1 --latent_length 8 --batch_size 1 \
-  --max_new_tokens 128 --num_rollouts 1 --greedy --no_answer_retry \
+  --max_new_tokens 1000 --num_rollouts 1 --greedy --no_answer_retry \
   --dtype float16 --outer_dtype float16 --device cuda:0 \
-  --profile_output experiments/cost/results/canary/costs.json \
-  --result_jsonl experiments/cost/results/canary/predictions.jsonl
+  --profile_output experiments/cost/results/canary_1000/costs.json \
+  --result_jsonl experiments/cost/results/canary_1000/predictions.jsonl
 ```
 
 先预览实验清单，再用 `--execute` 运行。脚本在每个 GPU worker 中限制 `CUDA_VISIBLE_DEVICES`，子进程使用本地 `cuda:0`：
@@ -201,6 +211,7 @@ latent载荷 = Σ触发边 m_edge × d_target × bytes_per_element
 
 ```bash
 python experiments/cost/test_cost_accounting.py
+python experiments/cost/test_answer_utils.py
 python experiments/cost/analytical_sweep.py
 ```
 

@@ -2134,8 +2134,11 @@ def main() -> None:
         if torch.cuda.is_available():
             torch.cuda.manual_seed_all(rollout_seed)
         return rollout_seed
-    def build_planner_prompt_text(question: str, sample_idx: int, feedback_text: Optional[str] = None) -> str:
-        if feedback_text is not None:
+    def build_planner_prompt_text(
+        question: str, sample_idx: int, feedback_text: Optional[str] = None,
+        *, record_message: bool = True,
+    ) -> str:
+        if feedback_text is not None and record_message:
             record_text_message("solver", "planner", feedback_text)
         if is_code_eval:
             if task_types is None:
@@ -2688,7 +2691,7 @@ def main() -> None:
             for i in range(len(questions))
         ]
         a1_roundk_prompts = [
-            build_planner_prompt_text(planner_questions[i], i, FEEDBACK_SLOT)
+            build_planner_prompt_text(planner_questions[i], i, FEEDBACK_SLOT, record_message=False)
             for i in range(len(questions))
         ]
         a1_round1_rendered = render_inputs_for_logging(
